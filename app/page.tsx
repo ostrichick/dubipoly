@@ -24,6 +24,7 @@ import {
 } from '../lib/game';
 import { ui, describe, specialCopy } from '../lib/game-copy';
 import { roomFromLocation, roomUrl } from '../lib/room';
+import { pickTravelNames } from '../lib/names';
 import { sound, triggerHaptic } from '../lib/audio';
 import { QuickReaction, type ReactionEvent } from '../components/game/QuickReaction';
 import { BoardMiniMap } from '../components/game/BoardMiniMap';
@@ -198,6 +199,13 @@ export default function Home() {
     }
     // eslint-disable-next-line react/react-compiler -- one-time post-mount ready flag
     setLoaded(true);
+    // Random defaults only for a fresh local setup: a restored save or an
+    // online room already owns the names (snapshot sync overwrites drafts).
+    setNames((previous) => {
+      if (previous[0] || previous[1]) return previous;
+      if (hydrate.session || roomFromLocation()) return previous;
+      return pickTravelNames();
+    });
     setSoundEnabled(sound.isEnabled());
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -206,7 +214,9 @@ export default function Home() {
       window.removeEventListener('pointerdown', handleGlobalUnlock);
       window.removeEventListener('touchstart', handleGlobalUnlock);
     };
-  }, []);
+    // hydrate.session never changes after init (no setter); it only tells a
+    // restored save apart from a fresh setup for the one-time name fill.
+  }, [hydrate.session]);
   useEffect(() => {
     current.current = session;
   }, [session]);
@@ -1305,6 +1315,15 @@ export default function Home() {
                         />
                       </label>
                     ))}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      title={copy('Random names', '무작위 이름', 'Nombres aleatorios')}
+                      aria-label={copy('Random names', '무작위 이름', 'Nombres aleatorios')}
+                      onClick={() => setNames(pickTravelNames())}
+                    >
+                      🎲
+                    </Button>
                   </div>
                 )}
                 <div className="setup-actions">

@@ -3144,6 +3144,20 @@ footer {
   .board-scroll {
     max-height: 62vh;
   }
+  .tile-name {
+    font-size: 10px;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 100%;
+  }
+  .tile-price {
+    display: none;
+  }
+  .tile-icon {
+    font-size: 14px;
+  }
   .players {
     grid-template-columns: 1fr 1fr;
     gap: 8px;
