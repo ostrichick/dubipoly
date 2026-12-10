@@ -1,4 +1,4 @@
-import { events } from '../../../../../lib/events.ts';
+import { rollableEventIndexes } from '../../../../../lib/events.ts';
 import { randomInt } from '../../../../../lib/random.ts';
 import { isReactionEmoji } from '../../../../../lib/reactions.ts';
 import {
@@ -85,6 +85,7 @@ export async function POST(
       if (body.revision !== room.game.revision)
         return json({ error: 'STALE_STATE' }, 409);
 
+      const eventPool = rollableEventIndexes(room.game.rulesVersion);
       let action: Action;
       if (body.type === 'roll') {
         const mod = room.game.players[playerIndex].nextRollModifier;
@@ -100,7 +101,7 @@ export async function POST(
         action = {
           type: 'roll',
           dice,
-          event: randomInt(events.length),
+          event: eventPool[randomInt(eventPool.length)],
         };
       } else if (body.type === 'sell') {
         action = { type: 'sell', space: Number(body.space) };
@@ -108,13 +109,21 @@ export async function POST(
         action = {
           type: 'fly',
           space: Number(body.space),
-          event: randomInt(events.length),
+          event: eventPool[randomInt(eventPool.length)],
         };
       } else if (body.type === 'sail') {
         action = {
           type: 'sail',
           space: Number(body.space),
-          event: randomInt(events.length),
+          event: eventPool[randomInt(eventPool.length)],
+        };
+      } else if (body.type === 'claimEvent') {
+        action = {
+          type: 'claimEvent',
+          choice:
+            body.choice === undefined || body.choice === null
+              ? undefined
+              : Number(body.choice),
         };
       } else {
         action = {
@@ -127,8 +136,7 @@ export async function POST(
             | 'skipSail'
             | 'payDebt'
             | 'bankrupt'
-            | 'payRent'
-            | 'claimEvent',
+            | 'payRent',
         };
       }
       const next = transition(

@@ -520,6 +520,12 @@ nav button,
   box-shadow: inset 0 2px 8px rgba(22, 127, 130, 0.1);
 }
 
+.board-center-lobby {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 /* Board Center Hub Container */
 .board-center-hub {
   width: 100%;

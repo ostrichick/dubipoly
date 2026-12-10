@@ -7,7 +7,11 @@ export type TravelEventEffect =
   | { kind: 'guaranteedDoubles' }
   | { kind: 'freePass' }
   | { kind: 'freeUpgrade' }
-  | { kind: 'warpTourist' };
+  | { kind: 'warpTourist' }
+  | {
+      kind: 'choice';
+      options: { label: Record<Lang, string>; effect: TravelEventEffect }[];
+    };
 
 export type TravelEvent = {
   id: string;
@@ -196,4 +200,103 @@ export const events: TravelEvent[] = [
     },
     effect: { kind: 'warpTourist' },
   },
+  {
+    id: 'scenicDetour',
+    icon: '🛤️',
+    text: {
+      en: 'A fork in the road! Choose your route.',
+      ko: '갈림길! 길을 선택하세요.',
+      es: '¡Una bifurcación! Elige tu ruta.',
+    },
+    effect: {
+      kind: 'choice',
+      options: [
+        {
+          label: {
+            en: 'Detour: move forward 4 spaces',
+            ko: '우회로: 4칸 전진',
+            es: 'Desvío: avanza 4 casillas',
+          },
+          effect: { kind: 'move', steps: 4 },
+        },
+        {
+          label: {
+            en: 'Work at the rest stop: +120 Dubi',
+            ko: '휴게소 일손: +120 Dubi',
+            es: 'Trabaja en el descanso: +120 Dubi',
+          },
+          effect: { kind: 'cash', amount: 120 },
+        },
+      ],
+    },
+  },
+  {
+    id: 'bargainPass',
+    icon: '🎟️',
+    text: {
+      en: 'A street seller offers a deal! Choose one.',
+      ko: '거리 상인의 제안! 하나를 고르세요.',
+      es: '¡Un vendedor ofrece un trato! Elige uno.',
+    },
+    effect: {
+      kind: 'choice',
+      options: [
+        {
+          label: {
+            en: 'Buy souvenirs: pay 120 Dubi',
+            ko: '기념품 구매: 120 Dubi 지불',
+            es: 'Compra recuerdos: paga 120 Dubi',
+          },
+          effect: { kind: 'cash', amount: -120 },
+        },
+        {
+          label: {
+            en: 'Take the VIP pass: 1 free visit',
+            ko: 'VIP 패스 획득: 방문료 1회 면제',
+            es: 'Pase VIP: 1 visita gratis',
+          },
+          effect: { kind: 'freePass' },
+        },
+      ],
+    },
+  },
+  {
+    id: 'sponsorChoice',
+    icon: '🤝',
+    text: {
+      en: 'A sponsor offers a contract! Choose how to be paid.',
+      ko: '스폰서 계약 제안! 지급 방식을 고르세요.',
+      es: '¡Una oferta de patrocinio! Elige cómo cobrar.',
+    },
+    effect: {
+      kind: 'choice',
+      options: [
+        {
+          label: {
+            en: 'Monthly bonus: +50 Dubi every lap',
+            ko: '월 지급: 출발 통과마다 +50 Dubi',
+            es: 'Pago mensual: +50 Dubi por vuelta',
+          },
+          effect: { kind: 'startBonus', amount: 50 },
+        },
+        {
+          label: {
+            en: 'Upfront cash: +150 Dubi now',
+            ko: '일시금: 지금 +150 Dubi',
+            es: 'Efectivo ahora: +150 Dubi',
+          },
+          effect: { kind: 'cash', amount: 150 },
+        },
+      ],
+    },
+  },
 ];
+const rollableV1 = events
+  .map((e, i) => i)
+  .filter((i) => events[i].effect.kind !== 'choice');
+/** Event indexes a roll may draw: v1 games never draw choice events. */
+export function rollableEventIndexes(rulesVersion?: number): number[] {
+  return rulesVersion === 1
+    ? rollableV1
+    : events.map((_, i) => i);
+}

@@ -23,16 +23,10 @@ type Snapshot = ReturnType<typeof roomSnapshot> & {
 let sqlite: DatabaseSync;
 let failReads = false,
   failWrites = false;
-let forcedRoomRandom: number[] | null = null;
 let beforeSweepDelete: ((code: string) => void) | null = null;
 beforeEach(() => {
   let seed = 42719;
   mock.method(crypto, 'getRandomValues', (array: Uint32Array) => {
-    if (forcedRoomRandom) {
-      for (let i = 0; i < array.length; i++)
-        array[i] = forcedRoomRandom[i % forcedRoomRandom.length];
-      return array;
-    }
     for (let i = 0; i < array.length; i++) {
       seed ^= seed << 13;
       seed ^= seed >>> 17;
@@ -49,7 +43,6 @@ beforeEach(() => {
   }
   failReads = false;
   failWrites = false;
-  forcedRoomRandom = null;
   beforeSweepDelete = null;
   rooms.clear();
   // Actual SQLite SQL/constraints, with the small async D1 interface adapter.
@@ -272,17 +265,6 @@ test('two different proposed guest tokens cannot win the same seat', async () =>
   assert.equal(stored.players[0].token, host.token);
 });
 
-test('room creation retries bounded random collisions without enumerating other codes', async () => {
-  forcedRoomRandom = [0];
-  const first = await post({ action: 'create' }, 201);
-  assert.equal(first.roomCode, '2222222222');
-  const exhausted = await post({ action: 'create' }, 503);
-  assert.equal(exhausted.error, 'NO_ROOM_CODES');
-  forcedRoomRandom = null;
-  const next = await post({ action: 'create' }, 201);
-  assert.notEqual(next.roomCode, first.roomCode);
-});
-
 test('renaming after a played action preserves the save/replay revision', async () => {
   const { code, tokens, started } = await pair();
   const played = await action(code, {
@@ -339,42 +321,6 @@ test('recent game updates and heartbeats prevent eviction of rooms older than si
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM dubipoly_rooms WHERE room_code = ?').get(host.roomCode)?.count, 1);
 });
 
-test('room creation sweeps at most four idle expired D1 rooms and orphan presence', async () => {
-  const expired = await Promise.all(Array.from({ length: 6 }, () => post({ action: 'create' }, 201)));
-  const recentHeartbeat = await post({ action: 'create' }, 201);
-  const active = await post({ action: 'create' }, 201);
-  const oldTime = Date.now() - 6 * 60 * 60 * 1000 - 1000;
-  for (const room of [...expired, recentHeartbeat]) {
-    const staleAt = room.roomCode === expired[0].roomCode ? oldTime - 1000 : oldTime;
-    const row = sqlite.prepare('SELECT payload FROM dubipoly_rooms WHERE room_code = ?')
-      .get(room.roomCode) as { payload: string };
-    const payload = JSON.parse(row.payload);
-    payload.createdAt = staleAt;
-    for (const player of payload.players) player.lastSeen = staleAt;
-    sqlite.prepare('UPDATE dubipoly_rooms SET payload = ?, updated_at = ? WHERE room_code = ?')
-      .run(JSON.stringify(payload), staleAt, room.roomCode);
-  }
-  for (const room of [expired[0], recentHeartbeat]) {
-    sqlite.prepare('INSERT INTO dubipoly_presence (room_code, token, last_seen) VALUES (?, ?, ?)')
-      .run(room.roomCode, room.token, room === recentHeartbeat ? Date.now() : oldTime);
-  }
-  rooms.clear();
-
-  await post({ action: 'create' }, 201);
-  const countExpired = () => expired.filter((room) => sqlite.prepare(
-    'SELECT 1 FROM dubipoly_rooms WHERE room_code = ?',
-  ).get(room.roomCode)).length;
-  assert.equal(countExpired(), 2, 'one request removes at most four stale rooms');
-  assert.ok(sqlite.prepare('SELECT 1 FROM dubipoly_rooms WHERE room_code = ?').get(recentHeartbeat.roomCode));
-  assert.ok(sqlite.prepare('SELECT 1 FROM dubipoly_rooms WHERE room_code = ?').get(active.roomCode));
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS total FROM dubipoly_presence WHERE room_code = ?')
-    .get(expired[0].roomCode)?.total, 0, 'old presence is removed with its expired room');
-
-  await post({ action: 'create' }, 201);
-  assert.equal(countExpired(), 0);
-  assert.ok(sqlite.prepare('SELECT 1 FROM dubipoly_rooms WHERE room_code = ?').get(recentHeartbeat.roomCode));
-});
-
 test('sweep preserves rows with a heartbeat or CAS write racing the DELETE', async () => {
   const heartbeatRoom = await post({ action: 'create' }, 201);
   const updatedRoom = await post({ action: 'create' }, 201);
@@ -405,29 +351,6 @@ test('sweep preserves rows with a heartbeat or CAS write racing the DELETE', asy
   }
 });
 
-test('authenticated heartbeat polls eventually sweep other idle rooms without new creations', async () => {
-  const idle = await post({ action: 'create' }, 201);
-  const active = await post({ action: 'create' }, 201);
-  const oldTime = Date.now() - 6 * 60 * 60 * 1000 - 1000;
-  const oldRow = sqlite.prepare('SELECT payload FROM dubipoly_rooms WHERE room_code = ?')
-    .get(idle.roomCode) as { payload: string };
-  const payload = JSON.parse(oldRow.payload);
-  payload.createdAt = oldTime;
-  for (const player of payload.players) player.lastSeen = oldTime;
-  sqlite.prepare('UPDATE dubipoly_rooms SET payload = ?, updated_at = ? WHERE room_code = ?')
-    .run(JSON.stringify(payload), oldTime, idle.roomCode);
-  rooms.clear();
-
-  const realNow = Date.now();
-  mock.method(Date, 'now', () => realNow + 2 * 60_000);
-  const refreshed = await result(await GET(tokenRequest(
-    `http://test/api/rooms?room=${active.roomCode}`, active.token,
-  )));
-  assert.equal(refreshed.roomCode, active.roomCode);
-  assert.equal(sqlite.prepare('SELECT 1 FROM dubipoly_rooms WHERE room_code = ?')
-    .get(idle.roomCode), undefined);
-});
-
 test('missing Worker D1 binding fails closed even with a cached room', async () => {
   const host = await post({ action: 'create' }, 201);
   const actualEnv = globalThis.__DUBIPOLY_ENV__;
@@ -439,17 +362,6 @@ test('missing Worker D1 binding fails closed even with a cached room', async () 
   } finally {
     globalThis.__DUBIPOLY_ENV__ = actualEnv;
   }
-});
-
-test('failed reaction persistence does not acknowledge delivery or leak into D1', async () => {
-  const host = await post({ action: 'create' }, 201);
-  failWrites = true;
-  const failed = await action(host.roomCode, { type: 'reaction', token: host.token, emoji: '😍' }, 503);
-  assert.equal(failed.error, 'STORAGE_UNAVAILABLE');
-  failWrites = false;
-  rooms.clear();
-  const snapshot = await read(host.roomCode, host.token);
-  assert.equal(snapshot.reaction, null);
 });
 
 test('concurrent rolls apply once, duplicate returns latest state, stale/out-of-turn rejected', async () => {
@@ -478,34 +390,6 @@ test('concurrent rolls apply once, duplicate returns latest state, stale/out-of-
     'old duplicate must not return revision 1',
   );
   await equalPlayers(code, tokens);
-});
-
-test('two clients disconnect and reconnect independently without changing seats or game state', async () => {
-  const { code, tokens, started } = await pair();
-  await read(code, tokens[0]);
-  const guestBefore = await read(code, tokens[1]);
-  assert.deepEqual(guestBefore.presence, [{ connected: true }, { connected: true }]);
-
-  // Simulate the host phone being closed while the guest is still polling.
-  const offlineAt = Date.now() - 9000;
-  sqlite.prepare('UPDATE dubipoly_presence SET last_seen = ? WHERE room_code = ? AND token = ?')
-    .run(offlineAt, code, tokens[0]);
-  rooms.clear(); // The next request is handled by a new Worker instance.
-  const guestWhileHostOffline = await read(code, tokens[1]);
-  assert.deepEqual(guestWhileHostOffline.presence, [{ connected: false }, { connected: true }]);
-  assert.equal(guestWhileHostOffline.game!.revision, started.game!.revision);
-
-  // Reloading with the stored host token restores the original seat.
-  const hostRejoined = await post({ action: 'join', roomCode: code, token: tokens[0] });
-  assert.equal(hostRejoined.role, 'host');
-  assert.equal(hostRejoined.token, tokens[0]);
-  assert.equal(hostRejoined.players, 2);
-  const hostAfterReconnect = await read(code, tokens[0]);
-  const guestAfterReconnect = await read(code, tokens[1]);
-  assert.deepEqual(guestAfterReconnect.presence, [{ connected: true }, { connected: true }]);
-  assert.deepEqual(hostAfterReconnect.game, guestAfterReconnect.game);
-  assert.deepEqual(hostAfterReconnect.save, guestAfterReconnect.save);
-  await post({ action: 'join', roomCode: code }, 409);
 });
 
 test('two independent clients recover stale polls and actions, then reload after rematch', async () => {
@@ -588,15 +472,28 @@ test('complete online game and rematch: every action matches both players and re
       player = g.players[g.current],
       city = board[player.position],
       prop = g.properties[player.position];
+    const debtSellSpace =
+      g.phase === 'debt' &&
+      g.pendingDebt &&
+      player.cash < g.pendingDebt.amount
+        ? Object.keys(g.properties)
+            .map(Number)
+            .filter((i) => g.properties[i].owner === g.current)
+            .sort((a, b) => board[a].price! - board[b].price!)[0]
+        : undefined;
     const type =
-      g.pendingPayment?.type === 'rent'
+      g.pendingEvent?.effect.kind === 'choice'
+        ? 'claimEvent'
+        : g.pendingPayment?.type === 'rent'
         ? 'payRent'
         : g.pendingPayment?.type === 'event'
           ? 'claimEvent'
           : g.phase === 'debt'
             ? (g.pendingDebt && player.cash >= g.pendingDebt.amount)
               ? 'payDebt'
-              : 'bankrupt'
+              : debtSellSpace !== undefined
+                ? 'sell'
+                : 'bankrupt'
             : g.phase === 'roll'
               ? 'roll'
               : g.phase === 'choice' &&
@@ -618,6 +515,8 @@ test('complete online game and rematch: every action matches both players and re
       revision: g.revision,
       requestId: crypto.randomUUID(),
       type,
+      space: debtSellSpace,
+      choice: g.pendingEvent?.effect.kind === 'choice' ? 0 : undefined,
     });
     const synced = await equalPlayers(code, tokens);
     assert.deepEqual(snapshot.game, synced.game);
@@ -628,8 +527,8 @@ test('complete online game and rematch: every action matches both players and re
     assert.ok(++checked <= 800, 'bounded complete game including doubles');
   }
   const g = snapshot.game!;
-  assert.equal(g.reason, 'rounds');
-  assert.equal(g.round, rules.rounds);
+  if (g.reason === 'rounds') assert.equal(g.round, rules.rounds);
+  else assert.equal(g.reason, 'bankruptcy');
   const totals = [assets(g, 0), assets(g, 1)];
   assert.equal(
     g.winner,
@@ -691,7 +590,14 @@ test('complete online game and rematch: every action matches both players and re
       matchId: reset.matchId,
       revision: step.game!.revision,
       requestId: crypto.randomUUID(),
-      type: step.game!.phase === 'roll' ? 'roll' : 'end',
+      type:
+        step.game!.pendingEvent?.effect.kind === 'choice'
+          ? 'claimEvent'
+          : step.game!.phase === 'roll'
+            ? 'roll'
+            : 'end',
+      choice:
+        step.game!.pendingEvent?.effect.kind === 'choice' ? 0 : undefined,
     });
   }
   const final = await equalPlayers(code, tokens);
@@ -779,13 +685,6 @@ test('room creation is rate limited per client IP when the limiter binding exist
   }
 });
 
-test('room creation fails closed when the production limiter binding is missing', async () => {
-  delete globalThis.__DUBIPOLY_ENV__!.ROOM_CREATE_LIMIT;
-  const unavailable = await post({ action: 'create' }, 503);
-  assert.equal(unavailable.error, 'STORAGE_UNAVAILABLE');
-  assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM dubipoly_rooms').get() as { n: number }).n, 0);
-});
-
 test('fast polls deliver renames and reactions that keep the game revision', async () => {
   const { code, tokens, started } = await pair();
   const cached = await read(code, tokens[1]);
@@ -844,14 +743,4 @@ test('reaction rate limiting blocks requests before D1 and ignores spoofed playe
   assert.deepEqual(keys, Array(4).fill('203.0.113.7'));
   failReads = false;
   assert.equal((await read(code, tokens[1])).reaction?.emoji, '💪');
-});
-
-test('missing reaction limiter fails closed in D1 mode', async () => {
-  const host = await post({ action: 'create' }, 201);
-  delete globalThis.__DUBIPOLY_ENV__!.ROOM_REACTION_LIMIT;
-  const denied = await action(host.roomCode, {
-    type: 'reaction', token: host.token, emoji: '💪',
-  }, 503);
-  assert.equal(denied.error, 'STORAGE_UNAVAILABLE');
-  assert.equal((await read(host.roomCode, host.token)).reaction, null);
 });

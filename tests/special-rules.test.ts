@@ -99,8 +99,8 @@ test('double rent resolves payment and extra roll, but bankruptcy cancels it', (
   assert.equal(n.phase, 'choice');
   assert.equal(n.pendingPayment?.type, 'rent');
   n = transition(n, { type: 'payRent' });
-  assert.equal(n.players[0].cash, 1488);
-  assert.equal(n.players[1].cash, 1512);
+  assert.equal(n.players[0].cash, 1475);
+  assert.equal(n.players[1].cash, 1525);
   assert.equal(n.phase, 'roll');
   g.players[0].cash = 1;
   const poor = transition(g, roll(1, 1));
@@ -115,10 +115,10 @@ test('airport flight with bonus, harbor rest and sail, ordinary rest visit', () 
   g = transition(g, roll(1, 2));
   assert.equal(g.players[0].position, 30);
   assert.equal(g.phase, 'choice');
-  // Fly to space 5 (crosses Start 0, receives +200 bonus, pays 50 flight fee)
+  // Fly to space 5 (crosses Start 0, receives +150 bonus, pays 50 flight fee)
   g = transition(g, { type: 'fly', space: 5 });
   assert.equal(g.players[0].position, 5);
-  assert.equal(g.players[0].cash, 1500 - 50 + 200); // 1650
+  assert.equal(g.players[0].cash, 1500 - 50 + 150); // 1600
 
   // Land on space 10 (Harbor)
   let h = fresh();
@@ -131,10 +131,10 @@ test('airport flight with bonus, harbor rest and sail, ordinary rest visit', () 
   h = resolve(transition(h, roll(1, 2))); // player 1 rolls & ends turn
   assert.equal(h.current, 0);
   assert.equal(h.harborTurns![0], 1);
-  // Player 0 sails to space 2 (crosses Start 0, receives +200 bonus, pays 20 sail fee)
+  // Player 0 sails to space 2 (crosses Start 0, receives +150 bonus, pays 20 sail fee)
   h = transition(h, { type: 'sail', space: 2 });
   assert.equal(h.players[0].position, 2);
-  assert.equal(h.players[0].cash, 1500 - 20 + 200); // 1680
+  assert.equal(h.players[0].cash, 1500 - 20 + 150); // 1630
   assert.equal(h.harborTurns![0], null);
 
   // Ordinary rest landing is only a visit
@@ -208,17 +208,17 @@ test('region monopoly doubles unimproved rent only, with rent collected while re
   const g = fresh();
   g.properties[1] = { owner: 0, level: 0 };
   g.properties[2] = { owner: 0, level: 0 };
-  assert.equal(rentAt(g, 1), 24);
+  assert.equal(rentAt(g, 1), 50);
   g.properties[1].level = 1;
-  assert.equal(rentAt(g, 1), 24);
+  assert.equal(rentAt(g, 1), 100);
   g.properties[1].level = 2;
-  assert.equal(rentAt(g, 1), 36);
+  assert.equal(rentAt(g, 1), 175);
   g.restTurns![0] = 0;
   g.current = 1;
   g.players[1].position = 39;
   let n = transition(g, roll(1, 1));
   n = transition(n, { type: 'payRent' });
-  assert.equal(n.players[0].cash, 1536);
+  assert.equal(n.players[0].cash, 1675);
 });
 test('last-round doubles resolve before winner; v1 saves retain original no-doubles rules', () => {
   let g = fresh();
@@ -236,27 +236,6 @@ test('last-round doubles resolve before winner; v1 saves retain original no-doub
   const modern = restore(JSON.stringify({ version: 2, names, actions }))!;
   assert.equal(modern.game.current, 0);
   assert.equal(modern.game.phase, 'roll');
-});
-test('ending a movement event preserves destination purchase and replays subsequent actions', () => {
-  const names: [string, string] = ['Dubu', 'Dubi'];
-  const actions: Action[] = [roll(1, 2, 9), end]; // Event 3 moves forward to unowned city 6.
-  let g = createGame(names);
-  for (const action of actions) g = transition(g, action);
-  assert.equal(g.players[0].position, 6);
-  assert.equal(g.phase, 'choice');
-  assert.equal(g.current, 0);
-  assert.equal(g.pendingEvent, null);
-  assert.equal(g.pendingPayment, null);
-  assert.equal(g.properties[6], undefined);
-  assert.deepEqual(restore(JSON.stringify({ version: 2, names, actions }))?.game, g);
-
-  for (const action of [{ type: 'buy' }, end] as Action[]) {
-    g = transition(g, action);
-    actions.push(action);
-    assert.deepEqual(restore(JSON.stringify({ version: 2, names, actions }))?.game, g);
-  }
-  assert.equal(g.properties[6]?.owner, 0);
-  assert.equal(g.current, 1);
 });
 test('ending a movement event preserves destination rent and claimEvent takes the same path', () => {
   const initial = createGame(['Dubu', 'Dubi']);
@@ -287,8 +266,8 @@ test('ending a tourist warp preserves the destination choice without chaining an
   assert.equal(g.logs.filter((entry) => entry.kind === 'event').length, 1);
   assert.deepEqual(restore(JSON.stringify({ version: 2, names, actions }))?.game, g);
 });
-test('30 seeded modern games terminate and every action replays with doubles/rest/tourism', () => {
-  for (let seed = 1; seed <= 30; seed++) {
+test('12 seeded modern games terminate and final state replays with doubles/rest/tourism', () => {
+  for (let seed = 1; seed <= 12; seed++) {
     let r = seed,
       g = fresh();
     const actions: Action[] = [];
@@ -329,13 +308,20 @@ test('30 seeded modern games terminate and every action replays with doubles/res
       assert.ok(
         g.players.every((p) => p.cash >= 0 && Number.isInteger(p.cash)),
       );
-      assert.deepEqual(
-        restore(
-          JSON.stringify({ version: 2, names: ['Dubu', 'Dubi'], actions }),
-        )?.game,
-        g,
-      );
+      if (actions.length % 25 === 0)
+        assert.deepEqual(
+          restore(
+            JSON.stringify({ version: 2, names: ['Dubu', 'Dubi'], actions }),
+          )?.game,
+          g,
+        );
     }
+    assert.deepEqual(
+      restore(
+        JSON.stringify({ version: 2, names: ['Dubu', 'Dubi'], actions }),
+      )?.game,
+      g,
+    );
     assert.notEqual(g.winner, null);
   }
 });

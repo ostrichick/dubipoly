@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { board, type Lang } from '../lib/board';
-import { events } from '../lib/events';
+import { board, upgradeFor, type Lang } from '../lib/board';
+import { events, rollableEventIndexes } from '../lib/events';
 import {
   assets,
   canBuy,
@@ -22,8 +22,9 @@ import {
   type Save,
   type PlayerId,
 } from '../lib/game';
-import { ui, describe, specialCopy } from '../lib/game-copy';
+import { ui, describe, specialCopy, optionEffectText } from '../lib/game-copy';
 import { roomFromLocation, roomUrl } from '../lib/room';
+import { randomInt } from '../lib/random';
 import { pickTravelNames } from '../lib/names';
 import { sound, triggerHaptic } from '../lib/audio';
 import { QuickReaction, type ReactionEvent } from '../components/game/QuickReaction';
@@ -53,14 +54,6 @@ type RoomSnapshot = {
   presence?: Array<{ connected: boolean }>;
   reaction?: { player: number; emoji: string; at: number } | null;
 };
-function randomInt(max: number) {
-  const limit = 0x100000000 - (0x100000000 % max),
-    bytes = new Uint32Array(1);
-  do {
-    crypto.getRandomValues(bytes);
-  } while (bytes[0] >= limit);
-  return bytes[0] % max;
-}
 function rollAction(game: Game): Action {
   const modifier = game.players[game.current].nextRollModifier;
   const first = randomInt(6) + 1;
@@ -68,7 +61,8 @@ function rollAction(game: Game): Action {
     first,
     modifier === 'single' ? 0 : modifier === 'doubles' ? first : randomInt(6) + 1,
   ];
-  return { type: 'roll', dice, event: randomInt(events.length) };
+  const pool = rollableEventIndexes(game.rulesVersion);
+  return { type: 'roll', dice, event: pool[randomInt(pool.length)] };
 }
 export default function Home() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -968,7 +962,8 @@ export default function Home() {
 
     let actionToExecute = a;
     if ((a.type === 'fly' || a.type === 'sail') && a.event === undefined) {
-      actionToExecute = { ...a, event: Math.floor(Math.random() * events.length) };
+      const pool = rollableEventIndexes(old.game.rulesVersion);
+      actionToExecute = { ...a, event: pool[randomInt(pool.length)] };
     }
 
     if (roomCode && roomToken) {
@@ -987,6 +982,7 @@ export default function Home() {
               matchId: old.matchId,
               type: a.type,
               space: (a.type === 'sell' || a.type === 'fly' || a.type === 'sail') ? a.space : undefined,
+              choice: a.type === 'claimEvent' ? a.choice : undefined,
               revision,
               requestId: crypto.randomUUID(),
             }),
@@ -1082,6 +1078,14 @@ export default function Home() {
       triggerHaptic('light');
     }
   }
+  // Browser state (lang/session/room/online) is read in initializers above, so
+  // the first client render must match the server shell until mount.
+  if (!loaded)
+    return (
+      <main>
+        <p role="status">Preparing your trip…</p>
+      </main>
+    );
   return (
     <main
       className={g && g.phase !== 'finished' && !reset ? 'has-mobile-actions' : undefined}
@@ -1570,25 +1574,11 @@ export default function Home() {
                       onRoll={rollTurn}
                     />
                   ) : (
-                    <>
-                      <div className="postmark">
-                        SEOUL ↔ LIMA <span>40 STOPS · 2 TRAVELERS</span>
-                      </div>
-                      <h2>
-                        Dubi<span>poly</span>
-                      </h2>
-                      <p className="center-route">🇰🇷 ··· ✈ ··· 🇵🇪</p>
-                      <img
-                        className="dubu"
-                        src="/dubu-mascot.png"
-                        alt="Dubu the cat mascot"
-                      />
-                      <p className="photo-caption">Dubu ♥</p>
-                      <div className="legend">
-                        <span>● {t.korea}</span>
-                        <span>● {t.peru}</span>
-                      </div>
-                    </>
+                    <img
+                      className="board-center-lobby"
+                      src="/dubu-mascot.png"
+                      alt="Dubu the cat mascot"
+                    />
                   )}
                 </div>
                 {board.map((x) => {
@@ -1803,9 +1793,11 @@ export default function Home() {
                             {t.assets}:{' '}
                             {assets(g, i as PlayerId).toLocaleString()}
                           </p>
-                          {((p.startBonusBonus && p.startBonusBonus > 0) ||
+                          {Boolean(
+                            (p.startBonusBonus && p.startBonusBonus > 0) ||
                             p.nextRollModifier ||
-                            (p.freePasses && p.freePasses > 0)) && (
+                            (p.freePasses && p.freePasses > 0),
+                          ) && (
                             <div className="player-buffs flex flex-wrap gap-1 mt-1">
                               {p.startBonusBonus && p.startBonusBonus > 0 ? (
                                 <span
@@ -2059,6 +2051,26 @@ export default function Home() {
                           </Button>
                         )}
                         {(g.pendingPayment?.type === 'event' || g.pendingEvent) && (
+                          g.pendingEvent?.effect.kind === 'choice' ? (
+                            <div className="flex w-full flex-col gap-2">
+                              {g.pendingEvent.effect.options.map((opt, i) => (
+                                <Button
+                                  key={i}
+                                  data-action="claim-event"
+                                  data-choice={i}
+                                  className="bg-amber-500 hover:bg-amber-600 text-white font-extrabold shadow-md"
+                                  disabled={actionsBlocked}
+                                  onClick={() =>
+                                    void roomWork(() =>
+                                      act({ type: 'claimEvent', choice: i }, g.revision),
+                                    )
+                                  }
+                                >
+                                  ✨ {opt.label[lang]} · {optionEffectText(opt.effect, lang)}
+                                </Button>
+                              ))}
+                            </div>
+                          ) : (
                           <Button
                             data-action="claim-event"
                             className={
@@ -2091,6 +2103,7 @@ export default function Home() {
                                   }`
                                 : `✨ ${copy('Confirm Event', '이벤트 확인', 'Confirmar evento')}`}
                           </Button>
+                          )
                         )}
                         {!g.pendingPayment && !g.pendingEvent && g.phase === 'choice' && landed?.type === 'city' && (
                           <>
@@ -2129,11 +2142,11 @@ export default function Home() {
                                   {canUpgrade(g) ? (
                                     <>
                                       {landed.name[lang]} · {t.upgrade} ·{' '}
-                                      {landed.upgrade} Dubi
+                                      {upgradeFor(landed, g.rulesVersion ?? 2)} Dubi
                                     </>
                                   ) : (
                                     <>
-                                      ⚠️ {copy('Cannot Upgrade', '증축 불가', 'Sin fondos')} Lv.{(owned.level ?? 0) + 1} ({landed.upgrade} Dubi · {copy(`Short ${(landed.upgrade ?? 0) - (active?.cash ?? 0)}`, `${(landed.upgrade ?? 0) - (active?.cash ?? 0)} 부족`, `Faltan ${(landed.upgrade ?? 0) - (active?.cash ?? 0)}`)})
+                                      ⚠️ {copy('Cannot Upgrade', '증축 불가', 'Sin fondos')} Lv.{(owned.level ?? 0) + 1} ({upgradeFor(landed, g.rulesVersion ?? 2)} Dubi · {copy(`Short ${(upgradeFor(landed, g.rulesVersion ?? 2) ?? 0) - (active?.cash ?? 0)}`, `${(upgradeFor(landed, g.rulesVersion ?? 2) ?? 0) - (active?.cash ?? 0)} 부족`, `Faltan ${(upgradeFor(landed, g.rulesVersion ?? 2) ?? 0) - (active?.cash ?? 0)}`)})
                                     </>
                                   )}
                                 </Button>
@@ -2147,11 +2160,11 @@ export default function Home() {
                                     `${landed.name[lang]} 매입가 ${landed.price} Dubi 중 ${landed.price - active.cash} Dubi 부족`,
                                     `Faltan ${landed.price - active.cash} Dubi (${landed.price} Dubi)`,
                                   )}`
-                                ) : !canUpgrade(g) && owned && (owned.level ?? 0) < 3 && landed.upgrade && active ? (
+                                ) : !canUpgrade(g) && owned && (owned.level ?? 0) < 3 && upgradeFor(landed, g.rulesVersion ?? 2) && active ? (
                                   `⚠️ ${copy(
-                                    `Short by ${landed.upgrade - active.cash} Dubi to upgrade (Lv.${owned.level + 1}: ${landed.upgrade} Dubi)`,
-                                    `Lv.${owned.level + 1} 증축비 ${landed.upgrade} Dubi 중 ${landed.upgrade - active.cash} Dubi 부족`,
-                                    `Faltan ${landed.upgrade - active.cash} Dubi (Nv.${owned.level + 1}: ${landed.upgrade} Dubi)`,
+                                    `Short by ${upgradeFor(landed, g.rulesVersion ?? 2) - active.cash} Dubi to upgrade (Lv.${owned.level + 1}: ${upgradeFor(landed, g.rulesVersion ?? 2)} Dubi)`,
+                                    `Lv.${owned.level + 1} 증축비 ${upgradeFor(landed, g.rulesVersion ?? 2)} Dubi 중 ${upgradeFor(landed, g.rulesVersion ?? 2) - active.cash} Dubi 부족`,
+                                    `Faltan ${upgradeFor(landed, g.rulesVersion ?? 2) - active.cash} Dubi (Nv.${owned.level + 1}: ${upgradeFor(landed, g.rulesVersion ?? 2)} Dubi)`,
                                   )}`
                                 ) : owned && owned.level >= 3 ? (
                                   t.max
@@ -2344,7 +2357,7 @@ export default function Home() {
                                 .map((idx) => {
                                   const sp = board[idx];
                                   const prop = g.properties[idx];
-                                  const val = sellValue(idx, prop?.level ?? 0);
+                                  const val = sellValue(idx, prop?.level ?? 0, g.rulesVersion ?? 2);
                                   return (
                                     <Button
                                       key={idx}
@@ -2379,7 +2392,7 @@ export default function Home() {
                             </div>
                           </div>
                         )}
-                        {!g.pendingPayment && (g.phase === 'choice' || g.phase === 'end') && (
+                        {!g.pendingPayment && g.pendingEvent?.effect.kind !== 'choice' && (g.phase === 'choice' || g.phase === 'end') && (
                           <Button
                             data-action="end"
                             className={endEmphasized ? 'end-turn-primary' : ''}
@@ -2490,7 +2503,7 @@ export default function Home() {
                           <dd className={s.kind === 'tourist' && g?.rulesVersion !== 1 ? 'tourist-fees-val' : ''}>
                             {s.kind === 'tourist' && g?.rulesVersion !== 1
                               ? '25 / 50 / 100 / 200'
-                              : s.upgrade}{' '}
+                              : upgradeFor(s, g?.rulesVersion ?? 2)}{' '}
                             <small>Dubi</small>
                           </dd>
                         </div>
@@ -2521,7 +2534,7 @@ export default function Home() {
                               }}
                               title={t.sellHint}
                             >
-                              💰 {t.sell} · +{sellValue(selected, property.level)} Dubi
+                              💰 {t.sell} · +{sellValue(selected, property.level, g.rulesVersion ?? 2)} Dubi
                             </Button>
                           </div>
                         )}
@@ -2600,9 +2613,19 @@ export default function Home() {
                   {copy(`Pay rent · ${g.pendingPayment.amount} Dubi`, `방문료 납부 · ${g.pendingPayment.amount} Dubi`, `Pagar alquiler · ${g.pendingPayment.amount} Dubi`)}
                 </Button>
               ) : g.pendingPayment?.type === 'event' || g.pendingEvent ? (
-                <Button className="mobile-primary" disabled={actionsBlocked} onClick={() => sendAction({ type: 'claimEvent' })}>
-                  {copy('Confirm event', '이벤트 확인', 'Confirmar evento')}
-                </Button>
+                g.pendingEvent?.effect.kind === 'choice' ? (
+                  <div className="flex w-full flex-col gap-2">
+                    {g.pendingEvent.effect.options.map((opt, i) => (
+                      <Button key={i} className="mobile-primary" disabled={actionsBlocked} onClick={() => sendAction({ type: 'claimEvent', choice: i })}>
+                        ✨ {opt.label[lang]} · {optionEffectText(opt.effect, lang)}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <Button className="mobile-primary" disabled={actionsBlocked} onClick={() => sendAction({ type: 'claimEvent' })}>
+                    {copy('Confirm event', '이벤트 확인', 'Confirmar evento')}
+                  </Button>
+                )
               ) : isTravelSelection ? (
                 <>
                   <Button variant="outline" onClick={() => setShowMiniMap(true)}>{copy('🗺️ Choose', '🗺️ 목적지', '🗺️ Destino')}</Button>
@@ -2627,7 +2650,7 @@ export default function Home() {
               ) : g.phase === 'choice' && (canBuy(g) || canUpgrade(g)) ? (
                 <>
                   <Button className="mobile-primary" disabled={actionsBlocked} onClick={() => sendAction({ type: canBuy(g) ? 'buy' : 'upgrade' })}>
-                    {canBuy(g) ? `${copy('Buy', '구매', 'Comprar')} · ${landed?.price} Dubi` : `${t.upgrade} · ${landed?.upgrade} Dubi`}
+                    {canBuy(g) ? `${copy('Buy', '구매', 'Comprar')} · ${landed?.price} Dubi` : `${t.upgrade} · ${landed ? upgradeFor(landed, g.rulesVersion ?? 2) : ''} Dubi`}
                   </Button>
                   <Button variant="outline" disabled={actionsBlocked} onClick={() => sendAction({ type: 'end' })}>
                     {t.skip}
@@ -2665,6 +2688,7 @@ export default function Home() {
         <QuickReaction
           onSend={handleSendReaction}
           activeReaction={activeReaction}
+          lang={lang}
         />
       )}
       {g && g.phase === 'finished' && g.winner !== null && g.winner !== 'tie' && (

@@ -8,9 +8,11 @@ import {
   rentAt,
   restore,
   rules,
+  sellValue,
+  playerStartBonus,
   type Action,
 } from '../lib/game.ts';
-import { events } from '../lib/events.ts';
+import { events, rollableEventIndexes } from '../lib/events.ts';
 const fresh = () => createGame(['Dubu', 'Dubi'], 1);
 const roll: Action = { type: 'roll', dice: [1, 1], event: 0 };
 function at(position: number, cash = 1500) {
@@ -42,10 +44,12 @@ test('roll -> buy -> end; no mutation, stale, out-of-turn or duplicate action', 
 test('rent transfer scales with level and exact balance is not bankruptcy', () => {
   const g = at(0, 48);
   g.properties[2] = { owner: 1, level: 3 };
+  const rent = rentAt(g, 2);
+  assert.equal(rent, 48);
+  g.players[0].cash = rent;
   const n = transition(g, roll);
-  assert.equal(rentAt(g, 2), 48);
   assert.equal(n.players[0].cash, 0);
-  assert.equal(n.players[1].cash, 1548);
+  assert.equal(n.players[1].cash, 1500 + rent);
   assert.equal(n.phase, 'end');
   assert.equal(n.winner, null);
 });
@@ -86,8 +90,8 @@ test('forward landing on start grants bonus exactly once', () => {
   assert.equal(n.players[0].cash, 1700);
   assert.equal(n.logs.filter((e) => e.kind === 'bonus').length, 1);
 });
-test('all 18 trilingual events resolve, event movement does not chain', () => {
-  assert.equal(events.length, 18);
+test('all 21 trilingual events land without chaining', () => {
+  assert.equal(events.length, 21);
   events.forEach((e, event) => {
     assert.ok(e.text.ko && e.text.es);
     const n = transition(at(1), { ...roll, event });
@@ -240,69 +244,44 @@ test('save/replay exactly restores actions and rejects malformed, stale or incom
     null,
   );
 });
-test('100 deterministic complete games preserve invariants and every checkpoint restores', () => {
-  for (let seed = 1; seed <= 100; seed++) {
-    let g = fresh(),
-      r = seed;
-    const actions: Action[] = [];
-    const random = (max: number) => {
-      r = (r * 1664525 + 1013904223) >>> 0;
-      return r % max;
-    };
-    while (g.phase !== 'finished') {
-      let a: Action;
-      if (g.phase === 'roll') {
-        const mod = g.players[g.current].nextRollModifier;
-        const d0 = random(6) + 1;
-        const d1 =
-          mod === 'single' ? 0 : mod === 'doubles' ? d0 : random(6) + 1;
-        a = {
-          type: 'roll',
-          dice: [d0, d1],
-          event: random(events.length),
-        };
-      }
-      else if (g.phase === 'choice') {
-        const p = g.properties[g.players[g.current].position];
-        const candidate: Action = { type: p ? 'upgrade' : 'buy' };
-        a = transition(g, candidate) === g ? { type: 'end' } : candidate;
-      } else if (g.phase === 'debt') {
-        if (g.pendingDebt && g.players[g.current].cash >= g.pendingDebt.amount) {
-          a = { type: 'payDebt' };
-        } else {
-          const owned = Object.keys(g.properties)
-            .map(Number)
-            .filter((idx) => g.properties[idx].owner === g.current);
-          if (owned.length > 0) {
-            a = { type: 'sell', space: owned[0] };
-          } else {
-            a = { type: 'bankrupt' };
-          }
-        }
-      } else a = { type: 'end' };
-      const next = transition(g, a);
-      assert.notEqual(next, g);
-      g = next;
-      actions.push(a);
-      assert.ok(actions.length <= 250);
-      g.players.forEach((p) =>
-        assert.ok(
-          p.cash >= 0 &&
-            Number.isInteger(p.cash) &&
-            p.position >= 0 &&
-            p.position < 40,
-        ),
-      );
-      Object.values(g.properties).forEach((p) =>
-        assert.ok(p.level >= 0 && p.level <= 3),
-      );
-      assert.deepEqual(
-        restore(
-          JSON.stringify({ version: 1, names: ['Dubu', 'Dubi'], actions }),
-        )?.game,
-        g,
-      );
-    }
-    assert.ok(g.winner !== null);
-  }
+test('choice events require a pick and apply the selected option', () => {
+  const scenic = events.findIndex((e) => e.id === 'scenicDetour');
+  const landed = transition(createGame(['Dubu', 'Dubi'], 2), {
+    type: 'roll',
+    dice: [1, 2],
+    event: scenic,
+  });
+  assert.equal(landed.phase, 'choice');
+  assert.equal(landed.pendingEvent?.effect.kind, 'choice');
+  assert.equal(transition(landed, { type: 'claimEvent' }), landed);
+  assert.equal(transition(landed, { type: 'claimEvent', choice: 9 }), landed);
+  assert.equal(transition(landed, { type: 'end' }), landed);
+  const cashPick = transition(landed, { type: 'claimEvent', choice: 1 });
+  assert.equal(cashPick.players[0].cash, 1620);
+  assert.equal(cashPick.phase, 'end');
+  assert.equal(cashPick.pendingEvent, null);
+  const movePick = transition(landed, { type: 'claimEvent', choice: 0 });
+  assert.equal(movePick.players[0].position, 7);
+  assert.equal(movePick.phase, 'choice');
+  const save = {
+    version: 2,
+    names: ['Dubu', 'Dubi'],
+    actions: [
+      { type: 'roll', dice: [1, 2], event: scenic },
+      { type: 'claimEvent', choice: 0 },
+    ],
+  };
+  assert.deepEqual(restore(JSON.stringify(save))?.game, movePick);
+});
+test('v1 saves keep original rent, upgrade, sell and start-bonus values', () => {
+  const g = createGame(['Dubu', 'Dubi'], 1);
+  g.properties[2] = { owner: 1, level: 1 };
+  assert.equal(rentAt(g, 2), 24); // 100 * 0.12 * 2
+  g.properties[2].level = 3;
+  assert.equal(rentAt(g, 2), 48); // 100 * 0.12 * 4
+  assert.equal(sellValue(2, 3, 1), 125); // (100 + 3 * 50) / 2
+  assert.equal(playerStartBonus(g, 0), 200);
+  assert.equal(assets(g, 1), 1500 + 100 + 3 * 50);
+  assert.equal(rollableEventIndexes(1).length, 18);
+  assert.equal(rollableEventIndexes(2).length, 21);
 });

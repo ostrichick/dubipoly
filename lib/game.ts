@@ -1,8 +1,8 @@
-import { board } from './board.ts';
+import { board, rentFor, upgradeFor } from './board.ts';
 import { events, type TravelEventEffect } from './events.ts';
 export const rules = {
   startingCash: 1500,
-  startBonus: 200,
+  startBonus: 150,
   rounds: 40,
   maxLevel: 3,
   restFee: 50,
@@ -27,9 +27,9 @@ export type Action =
         | 'skipSail'
         | 'payDebt'
         | 'bankrupt'
-        | 'payRent'
-        | 'claimEvent';
+        | 'payRent';
     }
+  | { type: 'claimEvent'; choice?: number }
   | { type: 'sell'; space: number }
   | { type: 'fly'; space: number; event?: number }
   | { type: 'sail'; space: number; event?: number };
@@ -118,7 +118,8 @@ export type Game = {
   revision: number;
 };
 export function playerStartBonus(g: Game, player: PlayerId): number {
-  return rules.startBonus + (g.players[player].startBonusBonus ?? 0);
+  const base = g.rulesVersion === 1 ? 200 : rules.startBonus;
+  return base + (g.players[player].startBonusBonus ?? 0);
 }
 export function createGame(
   names: [string, string],
@@ -162,7 +163,8 @@ export function assets(g: Game, id: PlayerId) {
       (sum, [i, p]) =>
         sum +
         (p.owner === id
-          ? board[Number(i)].price! + p.level * board[Number(i)].upgrade!
+          ? board[Number(i)].price! +
+            p.level * upgradeFor(board[Number(i)], g.rulesVersion ?? 2)
           : 0),
       0,
     )
@@ -186,8 +188,12 @@ export function rentAt(g: Game, index: number) {
     property?.level === 0 &&
     ownsRegion(g, index, property.owner)
   )
-    return (space.rent ?? 0) * 2;
-  return (board[index].rent ?? 0) * (1 + (g.properties[index]?.level ?? 0));
+    return rentFor(space, g.rulesVersion) * 2;
+  const level = g.properties[index]?.level ?? 0;
+  return (
+    rentFor(board[index], g.rulesVersion ?? 2) *
+    (1 + level * (g.rulesVersion === 1 ? 1 : 3))
+  );
 }
 export function ownsRegion(g: Game, index: number, owner: PlayerId) {
   const space = board[index];
@@ -229,14 +235,14 @@ export function canUpgrade(g: Game) {
     !!prop &&
     prop.owner === g.current &&
     prop.level < rules.maxLevel &&
-    p.cash >= s.upgrade!
+    p.cash >= upgradeFor(s, g.rulesVersion ?? 2)
   );
 }
-export function sellValue(index: number, level = 0) {
+export function sellValue(index: number, level = 0, rulesVersion: 1 | 2 = 2) {
   const s = board[index];
   if (!s || s.type !== 'city') return 0;
   const base = s.price ?? 0;
-  const upgrades = level * (s.upgrade ?? 0);
+  const upgrades = level * upgradeFor(s, rulesVersion);
   return Math.floor((base + upgrades) * 0.5);
 }
 export function canSell(g: Game, index: number, actor: PlayerId = g.current) {
@@ -435,7 +441,7 @@ function land(g: Game, allowEvent: boolean, event: number) {
         g.phase = 'end';
       } else if (
         property.level < rules.maxLevel &&
-        g.players[g.current].cash >= (s.upgrade ?? 0)
+        g.players[g.current].cash >= upgradeFor(s, g.rulesVersion ?? 2)
       ) {
         g.phase = 'choice';
       } else {
@@ -550,13 +556,18 @@ export function transition(
       !prop ||
       prop.owner !== actor ||
       prop.level >= rules.maxLevel ||
-      state.players[actor].cash < city.upgrade!)
+      state.players[actor].cash < upgradeFor(city, state.rulesVersion ?? 2))
   )
     return state;
   if (
     action.type === 'end' &&
     state.phase !== 'choice' &&
     state.phase !== 'end'
+  )
+    return state;
+  if (
+    action.type === 'end' &&
+    state.pendingEvent?.effect.kind === 'choice'
   )
     return state;
   if (
@@ -627,6 +638,14 @@ export function transition(
     action.type === 'claimEvent' &&
     (state.phase !== 'choice' ||
       (!state.pendingEvent && state.pendingPayment?.type !== 'event'))
+  )
+    return state;
+  if (
+    action.type === 'claimEvent' &&
+    state.pendingEvent?.effect.kind === 'choice' &&
+    (!Number.isInteger(action.choice) ||
+      action.choice! < 0 ||
+      action.choice! >= state.pendingEvent.effect.options.length)
   )
     return state;
   if (
@@ -713,14 +732,14 @@ export function transition(
     finishLanding(g);
   }
   if (action.type === 'upgrade') {
-    g.players[actor].cash -= city.upgrade!;
+    g.players[actor].cash -= upgradeFor(city, g.rulesVersion ?? 2);
     g.properties[pos].level++;
     g.phase = 'end';
     log(g, {
       kind: 'upgrade',
       player: actor,
       space: pos,
-      amount: city.upgrade,
+      amount: upgradeFor(city, g.rulesVersion ?? 2),
     });
     finishLanding(g);
   }
@@ -738,7 +757,7 @@ export function transition(
     const spaceIndex = action.space;
     const prop = g.properties[spaceIndex];
     if (prop && prop.owner === actor) {
-      const value = sellValue(spaceIndex, prop.level);
+      const value = sellValue(spaceIndex, prop.level, g.rulesVersion ?? 2);
       g.players[actor].cash += value;
       delete g.properties[spaceIndex];
       log(g, { kind: 'sell', player: actor, space: spaceIndex, amount: value });
@@ -855,22 +874,26 @@ export function transition(
     g.pendingPayment = null;
     log(g, { kind: 'event', player: actor, event: eventIdx });
 
-    if (effect) {
-      if (effect.kind === 'cash' && effect.amount < 0) {
-        pay(g, -effect.amount, undefined, 'event');
+    const resolved =
+      effect?.kind === 'choice'
+        ? effect.options[action.choice!].effect
+        : effect;
+    if (resolved) {
+      if (resolved.kind === 'cash' && resolved.amount < 0) {
+        pay(g, -resolved.amount, undefined, 'event');
         if ((g.phase as Phase) !== 'debt' && (g.phase as Phase) !== 'finished') {
           g.phase = 'end';
           finishLanding(g);
         }
-      } else if (effect.kind === 'cash') {
-        g.players[actor].cash += effect.amount;
+      } else if (resolved.kind === 'cash') {
+        g.players[actor].cash += resolved.amount;
         g.phase = 'end';
         finishLanding(g);
-      } else if (effect.kind === 'move' || effect.kind === 'warpTourist') {
-        applyEventEffect(g, actor, effect, eventIdx);
+      } else if (resolved.kind === 'move' || resolved.kind === 'warpTourist') {
+        applyEventEffect(g, actor, resolved, eventIdx);
         finishLanding(g);
       } else {
-        applyEventEffect(g, actor, effect, eventIdx);
+        applyEventEffect(g, actor, resolved, eventIdx);
         g.phase = 'end';
         finishLanding(g);
       }

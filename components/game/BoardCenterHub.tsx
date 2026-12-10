@@ -4,10 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Game, PlayerId, Action } from '../../lib/game';
 import { assets, rules, canBuy, canUpgrade, canFly, canSail, sellValue, playerStartBonus } from '../../lib/game';
-import { board } from '../../lib/board';
+import { board, upgradeFor } from '../../lib/board';
 import { events } from '../../lib/events';
 import type { Lang } from '../../lib/board';
 import { sound, triggerHaptic } from '../../lib/audio';
+import { optionEffectText } from '../../lib/game-copy';
 
 export type MoneyTransfer = {
   id: number;
@@ -378,6 +379,11 @@ export function BoardCenterHub({
     onAction({ type: 'claimEvent' });
   };
 
+  const handleChooseEvent = (choice: number) => {
+    if (!onAction || actionsBlocked) return;
+    onAction({ type: 'claimEvent', choice });
+  };
+
   const handleBankrupt = () => {
     if (!onAction || actionsBlocked) return;
     onAction({ type: 'bankrupt' });
@@ -472,7 +478,7 @@ export function BoardCenterHub({
               `Fondos insuficientes (${price} Dubi · Faltan ${missing} Dubi)`,
             );
       } else if (!isTourist && (ownedProperty.level ?? 0) < 3) {
-        const upgradeCost = landedSpace.upgrade ?? 0;
+        const upgradeCost = upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0;
         const canAfford = activePlayer.cash >= upgradeCost;
         const missing = upgradeCost - activePlayer.cash;
         const nextLv = (ownedProperty.level ?? 0) + 1;
@@ -585,7 +591,7 @@ export function BoardCenterHub({
                       ownedSpaces.map((idx) => {
                         const sp = board[idx];
                         const prop = game.properties[idx];
-                        const val = sellValue(idx, prop?.level ?? 0);
+                        const val = sellValue(idx, prop?.level ?? 0, game.rulesVersion ?? 2);
                         return (
                           <button
                             key={idx}
@@ -846,12 +852,14 @@ export function BoardCenterHub({
                         <button
                           type="button"
                           className={`hub-btn ${modalEffect?.kind === 'cash' && modalEffect.amount < 0 ? 'hub-btn-pay-event' : 'hub-btn-claim-event'}`}
-                          disabled={actionsBlocked}
+                          disabled={actionsBlocked || modalEffect?.kind === 'choice'}
                           onClick={handleClaimEvent}
                         >
                           <span className="hub-btn-icon">{modalEffect?.kind === 'cash' && modalEffect.amount < 0 ? '💸' : '🎒'}</span>
                           <span className="hub-btn-text">
-                            {modalEffect?.kind === 'move'
+                            {modalEffect?.kind === 'choice'
+                              ? copy('Choose an option in the event window', '이벤트 창에서 선택하세요', 'Elige una opción en la ventana')
+                              : modalEffect?.kind === 'move'
                               ? copy(`Move ${modalEffect.steps > 0 ? `+${modalEffect.steps}` : modalEffect.steps} Spaces`, `${modalEffect.steps > 0 ? `${modalEffect.steps}칸 전진` : `${Math.abs(modalEffect.steps)}칸 후진`}하기`, `Mover ${modalEffect.steps}`)
                               : modalEffect?.kind === 'cash'
                                 ? (modalEffect.amount > 0
@@ -905,21 +913,21 @@ export function BoardCenterHub({
                             >
                               <span className="hub-btn-icon">🔨</span>
                               <span className="hub-btn-text">
-                                {copy('Upgrade', '증축', 'Mejorar')} Lv.{(ownedProperty.level ?? 0) + 1} ({landedSpace.upgrade} Dubi)
+                                {copy('Upgrade', '증축', 'Mejorar')} Lv.{(ownedProperty.level ?? 0) + 1} ({upgradeFor(landedSpace, game.rulesVersion ?? 2)} Dubi)
                               </span>
                             </button>
                           ) : (
                             <div
                               className="hub-btn hub-btn-shortfall"
                               title={copy(
-                                `Upgrade: ${landedSpace.upgrade} Dubi · Short by ${(landedSpace.upgrade ?? 0) - activePlayer.cash} Dubi`,
-                                `증축비 ${landedSpace.upgrade} Dubi · ${(landedSpace.upgrade ?? 0) - activePlayer.cash} Dubi 부족`,
-                                `Mejora: ${landedSpace.upgrade} Dubi · Faltan ${(landedSpace.upgrade ?? 0) - activePlayer.cash} Dubi`,
+                                `Upgrade: ${upgradeFor(landedSpace, game.rulesVersion ?? 2)} Dubi · Short by ${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash} Dubi`,
+                                `증축비 ${upgradeFor(landedSpace, game.rulesVersion ?? 2)} Dubi · ${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash} Dubi 부족`,
+                                `Mejora: ${upgradeFor(landedSpace, game.rulesVersion ?? 2)} Dubi · Faltan ${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash} Dubi`,
                               )}
                             >
                               <span className="hub-btn-icon">⚠️</span>
                               <span className="hub-btn-text">
-                                {copy('Cannot Upgrade', '증축 불가', 'Sin fondos')} Lv.{(ownedProperty.level ?? 0) + 1} ({landedSpace.upgrade} Dubi · <span className="shortfall-sub">{copy(`-${(landedSpace.upgrade ?? 0) - activePlayer.cash} Dubi`, `${(landedSpace.upgrade ?? 0) - activePlayer.cash} 부족`, `-${(landedSpace.upgrade ?? 0) - activePlayer.cash}`)}</span>)
+                                {copy('Cannot Upgrade', '증축 불가', 'Sin fondos')} Lv.{(ownedProperty.level ?? 0) + 1} ({upgradeFor(landedSpace, game.rulesVersion ?? 2)} Dubi · <span className="shortfall-sub">{copy(`-${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash} Dubi`, `${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash} 부족`, `-${(upgradeFor(landedSpace, game.rulesVersion ?? 2) ?? 0) - activePlayer.cash}`)}</span>)
                               </span>
                             </div>
                           )
@@ -1042,7 +1050,7 @@ export function BoardCenterHub({
                 className="hub-buff-badge buff-single"
                 title={copy('Single Die', '주사위 1개', '1 Dado')}
               >
-                🚶 1 Die
+                🚶 {copy('1 Die', '주사위 1개', '1 Dado')}
               </span>
             ) : null}
             {p0.nextRollModifier === 'doubles' ? (
@@ -1050,7 +1058,7 @@ export function BoardCenterHub({
                 className="hub-buff-badge buff-doubles"
                 title={copy('Guaranteed Doubles', '더블 확정', 'Dobles')}
               >
-                ✨ Doubles
+                ✨ {copy('Doubles', '더블', 'Dobles')}
               </span>
             ) : null}
             {p0.freePasses && p0.freePasses > 0 ? (
@@ -1159,7 +1167,7 @@ export function BoardCenterHub({
                 className="hub-buff-badge buff-single"
                 title={copy('Single Die', '주사위 1개', '1 Dado')}
               >
-                🚶 1 Die
+                🚶 {copy('1 Die', '주사위 1개', '1 Dado')}
               </span>
             ) : null}
             {p1.nextRollModifier === 'doubles' ? (
@@ -1167,7 +1175,7 @@ export function BoardCenterHub({
                 className="hub-buff-badge buff-doubles"
                 title={copy('Guaranteed Doubles', '더블 확정', 'Dobles')}
               >
-                ✨ Doubles
+                ✨ {copy('Doubles', '더블', 'Dobles')}
               </span>
             ) : null}
             {p1.freePasses && p1.freePasses > 0 ? (
@@ -1380,6 +1388,22 @@ export function BoardCenterHub({
 
             <div className="hub-event-popup-actions">
               {isMyTurn ? (
+                modalEffect.kind === 'choice' ? (
+                  <div className="flex w-full flex-col gap-2">
+                    {modalEffect.options.map((opt, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className="hub-event-confirm-btn"
+                        disabled={actionsBlocked}
+                        onClick={() => handleChooseEvent(i)}
+                      >
+                        <span className="btn-icon">✨</span>
+                        <span>{opt.label[lang]} · {optionEffectText(opt.effect, lang)}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
                 <button
                   type="button"
                   className={`hub-event-confirm-btn btn-effect-${modalEffect.kind} ${modalEffect.kind === 'cash' && modalEffect.amount < 0 ? 'btn-cash-loss' : ''}`}
@@ -1421,6 +1445,7 @@ export function BoardCenterHub({
                     </>
                   )}
                 </button>
+                )
               ) : (
                 <div className="hub-event-waiting-badge">
                   <span className="waiting-spinner">⏳</span>

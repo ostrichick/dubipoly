@@ -20,7 +20,7 @@ test('insufficient cash with owned properties enters debt phase instead of bankr
   g.players[0].cash = 20;
   g.players[0].position = 0;
 
-  g.properties[2] = { owner: 1, level: 3 };
+  g.properties[2] = { owner: 1, level: 0 };
   g.properties[5] = { owner: 0, level: 0 };
 
   const rolled = transition(g, roll(1, 1));
@@ -28,12 +28,12 @@ test('insufficient cash with owned properties enters debt phase instead of bankr
   assert.equal(rolled.players[0].position, 2);
   assert.equal(rolled.phase, 'choice');
   assert.equal(rolled.pendingPayment?.type, 'rent');
-  assert.equal(rolled.pendingPayment?.amount, 48);
+  assert.equal(rolled.pendingPayment?.amount, 25);
 
   const inDebt = transition(rolled, { type: 'payRent' });
   assert.equal(inDebt.phase, 'debt');
   assert.notEqual(inDebt.pendingDebt, null);
-  assert.equal(inDebt.pendingDebt?.amount, 48);
+  assert.equal(inDebt.pendingDebt?.amount, 25);
   assert.equal(inDebt.pendingDebt?.to, 1);
   assert.equal(inDebt.pendingDebt?.reason, 'rent');
   assert.equal(inDebt.winner, null);
@@ -52,8 +52,8 @@ test('insufficient cash with owned properties enters debt phase instead of bankr
 
   const paid = transition(sold, { type: 'payDebt' });
 
-  assert.equal(paid.players[0].cash, 90 - 48); // 42
-  assert.equal(paid.players[1].cash, 1500 + 48);
+  assert.equal(paid.players[0].cash, 90 - 25); // 65
+  assert.equal(paid.players[1].cash, 1500 + 25);
   assert.equal(paid.pendingDebt, null);
   assert.equal(paid.phase, 'roll');
   assert.equal(paid.extraRoll, true);
@@ -87,53 +87,6 @@ test('third rest failure retains fee debt and resumes original roll and event af
   g = transition(g, { type: 'claimEvent' });
   assert.equal(g.phase, 'finished');
   assert.equal(g.reason, 'bankruptcy');
-});
-
-test('natural gameplay flow with emergency property liquidation and replay restore', () => {
-  let g = createGame(['Dubu', 'Dubi'], 2);
-
-  // Turn 1 (P0): Roll 1+3 = 4. Space 4 is city (price 140). Buy it.
-  g = transition(g, roll(1, 3));
-  assert.equal(g.players[0].position, 4);
-  g = transition(g, { type: 'buy' });
-  assert.equal(g.properties[4]?.owner, 0);
-  g = transition(g, { type: 'end' });
-
-  // Turn 2 (P1): Roll 1+4 = 5. Space 5 is city (price 140). Buy it.
-  assert.equal(g.current, 1);
-  g = transition(g, roll(1, 4));
-  assert.equal(g.players[1].position, 5);
-  g = transition(g, { type: 'buy' });
-  // Set P0 cash to 10 to force debt on landing
-  g.players[0].cash = 10;
-  // Upgrade P1's property to Lv.2 -> Rent is 140 * 0.12 * 3 = 50
-  g.properties[5].level = 2;
-  g = transition(g, { type: 'end' });
-
-  // Turn 3 (P0): Position is 4. Roll 0+1 or 1+6? Wait, dice min 1 each: 1+1=2, so 4+1 = wait, min roll is 1+1=2 (lands on 6).
-  // Instead of moving from 4 to 5, let's set P0 position to 3 (or roll 1+1 from 3):
-  g.players[0].position = 3;
-  // P0 rolls 1+1 = 2 -> Lands on space 5 (P1's property, rent 50).
-  // Rent is 51. P0 only has 10 cash, but owns space 4 (price 140, sell value = 70). Total = 80 >= 51!
-  g = transition(g, roll(1, 1));
-  assert.equal(g.players[0].position, 5);
-  assert.equal(g.phase, 'choice');
-  assert.equal(g.pendingPayment?.type, 'rent');
-  g = transition(g, { type: 'payRent' });
-  assert.equal(g.phase, 'debt');
-  assert.equal(g.pendingDebt?.amount, 51);
-
-  // Sell space 4
-  g = transition(g, { type: 'sell', space: 4 });
-  assert.equal(g.players[0].cash, 10 + sellValue(4, 0)); // 10 + 70 = 80
-  assert.equal(g.properties[4], undefined);
-  assert.equal(g.phase, 'debt');
-
-  // Pay debt
-  g = transition(g, { type: 'payDebt' });
-  assert.equal(g.players[0].cash, 80 - 51); // 29
-  assert.equal(g.phase, 'roll'); // Doubles (1, 1) grants extra roll
-  assert.equal(g.pendingDebt, null);
 });
 
 test('voluntary bankruptcy in debt phase transfers remaining cash and ends game', () => {

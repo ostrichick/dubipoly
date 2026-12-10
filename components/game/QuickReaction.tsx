@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { sound, triggerHaptic } from '../../lib/audio';
 import { REACTIONS } from '../../lib/reactions';
+import type { Lang } from '../../lib/board';
 
 export type ReactionEvent = {
   player: number;
@@ -14,9 +15,10 @@ export type ReactionEvent = {
 interface QuickReactionProps {
   onSend: (emoji: string) => void;
   activeReaction: ReactionEvent | null;
+  lang?: Lang;
 }
 
-export function QuickReaction({ onSend, activeReaction }: QuickReactionProps) {
+export function QuickReaction({ onSend, activeReaction, lang = 'en' }: QuickReactionProps) {
   const [open, setOpen] = useState(false);
 
   const handleSelect = (emoji: string) => {
@@ -64,7 +66,7 @@ export function QuickReaction({ onSend, activeReaction }: QuickReactionProps) {
             setOpen((prev) => !prev);
           }}
           className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-white bg-gradient-to-tr from-amber-400 to-orange-400 text-white shadow-lg transition-transform active:scale-90 hover:brightness-105"
-          title="Send Reaction"
+          title={lang === 'ko' ? '반응 보내기' : lang === 'es' ? 'Enviar reacción' : 'Send Reaction'}
         >
           <span className="text-lg">🐾</span>
         </button>

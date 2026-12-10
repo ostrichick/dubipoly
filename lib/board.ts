@@ -353,7 +353,17 @@ export const board: Space[] = Array.from({ length: 40 }, (_, index) => {
     region,
     icon,
     price,
-    rent: Math.round(price * 0.12),
-    upgrade: price / 2,
+    rent: Math.round(price * 0.25),
+    upgrade: price,
   };
 });
+/** Base rent by rules version: v1 saves keep the original 12% formula. */
+export function rentFor(space: Space, rulesVersion: 1 | 2 = 2): number {
+  if (space.price == null) return 0;
+  return Math.round(space.price * (rulesVersion === 1 ? 0.12 : 0.25));
+}
+/** Upgrade cost by rules version: v1 saves keep the original half-price formula. */
+export function upgradeFor(space: Space, rulesVersion: 1 | 2 = 2): number {
+  if (space.price == null) return 0;
+  return rulesVersion === 1 ? space.price / 2 : space.price;
+}

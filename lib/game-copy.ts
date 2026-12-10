@@ -1,5 +1,5 @@
 import { board, type Lang } from './board.ts';
-import { events } from './events.ts';
+import { events, type TravelEventEffect } from './events.ts';
 import { rules, type Entry, type Game } from './game.ts';
 export const ui = {
   en: {
@@ -51,7 +51,7 @@ export const ui = {
     follow: 'Show current position',
     rules: 'How to play',
     rulesText:
-      `Each traveler starts with 1,500 Dubi. Passing Start earns 200 Dubi. Buy or upgrade only the city you land on. Upgrades have 3 levels; the visit fee is the base fee × (level + 1). Movement cards apply destination city rules but never trigger another event. Two turns make a round. After ${rules.rounds} rounds, the most total assets wins. A required payment exceeding your cash causes bankruptcy. Passing Start backwards earns no bonus.`,
+      `Each traveler starts with 1,500 Dubi. Passing Start earns 150 Dubi. Buy or upgrade only the city you land on. Upgrades have 3 levels; the visit fee is 25% of the price, ×4/×7/×10 at Lv.1/2/3. Movement cards apply destination city rules but never trigger another event. Two turns make a round. After ${rules.rounds} rounds, the most total assets wins. A required payment exceeding your cash causes bankruptcy. Passing Start backwards earns no bonus.`,
     rest: 'A free place to rest. You can end your turn.',
     event: 'Landing here triggers a travel event.',
     loading: 'Preparing your trip…',
@@ -110,7 +110,7 @@ export const ui = {
     follow: '현재 위치 보기',
     rules: '게임 방법',
     rulesText:
-      `각자 1,500 Dubi로 시작합니다. 출발을 지나면 200 Dubi! 주사위를 굴려 도착한 도시만 구매·발전할 수 있습니다. 발전은 최대 3단계, 방문료는 기본료 × (단계 + 1)입니다. 이벤트로 이동해도 도착 도시 규칙은 적용되지만 이벤트는 연속 발생하지 않습니다. 두 사람의 차례가 끝나면 1라운드, ${rules.rounds}라운드 후 총자산으로 승리합니다. 필수 비용이 잔액을 초과하면 파산합니다. 뒤로 출발을 지나면 보너스는 없습니다.`,
+      `각자 1,500 Dubi로 시작합니다. 출발을 지나면 150 Dubi! 주사위를 굴려 도착한 도시만 구매·발전할 수 있습니다. 발전은 최대 3단계, 방문료는 가격의 25%이며 Lv.1/2/3에서 4/7/10배입니다. 이벤트로 이동해도 도착 도시 규칙은 적용되지만 이벤트는 연속 발생하지 않습니다. 두 사람의 차례가 끝나면 1라운드, ${rules.rounds}라운드 후 총자산으로 승리합니다. 필수 비용이 잔액을 초과하면 파산합니다. 뒤로 출발을 지나면 보너스는 없습니다.`,
     rest: '잠깐 쉬어가는 곳이에요. 비용 없이 턴을 마칠 수 있습니다.',
     event: '여기에 도착하면 여행 이벤트가 발생해요.',
     loading: '여행 준비 중…',
@@ -170,7 +170,7 @@ export const ui = {
     follow: 'Ver posición actual',
     rules: 'Cómo jugar',
     rulesText:
-      `Cada viajero empieza con 1,500 Dubi. Recibe 200 al pasar por Salida. Solo puedes comprar o mejorar la ciudad donde aterrizas. Hay 3 niveles de mejora; la tarifa es la base × (nivel + 1). Las cartas de movimiento aplican las reglas de la ciudad de destino, pero no activan otra carta. Una ronda son dos turnos; gana el mayor patrimonio tras ${rules.rounds} rondas. Si no puedes pagar un costo obligatorio, pierdes por bancarrota. Retroceder por Salida no da un bono.`,
+      `Cada viajero empieza con 1,500 Dubi. Recibe 150 al pasar por Salida. Solo puedes comprar o mejorar la ciudad donde aterrizas. Hay 3 niveles de mejora; la tarifa es el 25% del precio, ×4/×7/×10 en Nv.1/2/3. Las cartas de movimiento aplican las reglas de la ciudad de destino, pero no activan otra carta. Una ronda son dos turnos; gana el mayor patrimonio tras ${rules.rounds} rondas. Si no puedes pagar un costo obligatorio, pierdes por bancarrota. Retroceder por Salida no da un bono.`,
     rest: 'Un lugar para descansar. Termina tu turno sin costo.',
     event: 'Al llegar aquí se activa un evento de viaje.',
     loading: 'Preparando el viaje…',
@@ -182,6 +182,33 @@ export const ui = {
     soundOff: 'Sonido desactivado',
   },
 };
+export function optionEffectText(effect: TravelEventEffect, l: Lang) {
+  const en = l === 'en';
+  const es = l === 'es';
+  switch (effect.kind) {
+    case 'cash':
+      return `${effect.amount > 0 ? '+' : ''}${effect.amount} Dubi`;
+    case 'move':
+      return effect.steps > 0
+        ? `${en ? 'Move' : es ? 'Avanza' : '이동'} +${effect.steps}`
+        : `${en ? 'Move' : es ? 'Retrocede' : '이동'} ${effect.steps}`;
+    case 'startBonus':
+      return `+${effect.amount} Dubi ${en ? 'per lap' : es ? 'por vuelta' : '랩마다'}`;
+    case 'freePass':
+      return en ? 'Free visit ×1' : es ? 'Visita gratis ×1' : '방문료 면제 ×1';
+    case 'singleDie':
+      return en ? 'Next roll: 1 die' : es ? 'Siguiente tirada: 1 dado' : '다음 굴림: 주사위 1개';
+    case 'guaranteedDoubles':
+      return en ? 'Next roll: doubles' : es ? 'Siguiente tirada: dobles' : '다음 굴림: 더블';
+    case 'freeUpgrade':
+      return en ? 'Free upgrade' : es ? 'Mejora gratis' : '무료 증축';
+    case 'warpTourist':
+      return en ? 'Warp to tourist spot' : es ? 'Ir a un destino turístico' : '관광지로 이동';
+    case 'choice':
+      return en ? 'Choose one' : es ? 'Elige una' : '하나 선택';
+  }
+}
+
 export function describe(e: Entry, g: Game, l: Lang) {
   const n = g.players[e.player].name,
     c = e.space === undefined ? '' : board[e.space].name[l],
@@ -246,7 +273,7 @@ export const specialCopy = {
       'New trips: doubles grant another roll after resolving your landing. Three consecutive doubles send you directly to Dubu’s rest, with no Start bonus. Travel delay also sends you there. Roll doubles to leave (no extra roll), or pay 50 before rolling. The third failed attempt requires 50, then you move using that roll. Rent is still collected during rest. Owning every regular city in a region doubles only its unupgraded rent. Tourist destinations cannot be upgraded; owning 1–4 gives fees of 25/50/100/200. Extra rolls do not advance the round. These casual rules do not include auctions, mortgages or trading.',
     airport: 'Airport',
     airportHint:
-      'Pay 50 Dubi to fly immediately to any space. Crossing Start awards 200 Dubi!',
+      'Pay 50 Dubi to fly immediately to any space. Crossing Start awards 150 Dubi!',
     harbor: 'Harbor',
     harborHint:
       'Rest for 1 turn. Next turn, pay 20 Dubi to sail to any destination space!',
@@ -255,7 +282,7 @@ export const specialCopy = {
     sailBtn: '🚢 Set Sail (20 Dubi)',
     skipSail: 'Roll Dice Normally',
     chooseDest: 'Choose your destination',
-    crossingBonus: 'Crosses Start: +200 Dubi bonus!',
+    crossingBonus: 'Crosses Start: bonus awarded!',
     log: {
       doubles: 'Doubles: another roll after this landing.',
       'three-doubles': 'Three doubles: go directly to Dubu’s rest.',
@@ -286,7 +313,7 @@ export const specialCopy = {
       '일반 방문은 무료입니다. 강제 휴식 중이면 더블 또는 50 Dubi로 나올 수 있어요.',
     airport: '여행 공항',
     airportHint:
-      '50 Dubi를 내고 원하는 칸으로 즉시 비행할 수 있어요. 출발점을 지나면 +200 Dubi 보너스!',
+      '50 Dubi를 내고 원하는 칸으로 즉시 비행할 수 있어요. 출발점을 지나면 +150 Dubi 보너스!',
     harbor: '여행 항구',
     harborHint:
       '이번 턴은 쉬고, 다음 턴에 20 Dubi를 내고 원하는 칸으로 출항할 수 있어요.',
@@ -295,7 +322,7 @@ export const specialCopy = {
     sailBtn: '🚢 여객선 출항 (20 Dubi)',
     skipSail: '일반 주사위 굴리기',
     chooseDest: '이동할 목적지를 선택하세요',
-    crossingBonus: '출발점 통과: +200 Dubi 보너스 획득!',
+    crossingBonus: '출발점 통과: 보너스 지급!',
     rolling: '주사위 굴리는 중…',
     saving: '행동을 확인하는 중…',
     rollAgain: '더블! 한 번 더 굴리기',
@@ -312,7 +339,7 @@ export const specialCopy = {
     legacy:
       '진행 중인 여행은 기존 규칙을 유지합니다. 새 게임부터 더블·관광지·특수 규칙이 적용됩니다.',
     rules:
-      '새 경기: 더블이면 도착 칸 처리를 마친 뒤 한 번 더 굴립니다. 한 턴에 3연속 더블이면 출발 보너스 없이 Dubu 쉼터로 갑니다. 30번 공항은 50 Dubi로 원하는 칸으로 비행(출발 통과 시 +200 Dubi), 10번 항구는 1턴 휴식 후 20 Dubi로 원하는 칸으로 출항합니다. 더블로 쉼터 탈출 시 추가 굴림은 없으며, 굴리기 전 50 Dubi를 내고 나올 수도 있습니다. 관광지는 발전할 수 없고 보유 1~4곳에 따라 25/50/100/200입니다.',
+      '새 경기: 더블이면 도착 칸 처리를 마친 뒤 한 번 더 굴립니다. 한 턴에 3연속 더블이면 출발 보너스 없이 Dubu 쉼터로 갑니다. 30번 공항은 50 Dubi로 원하는 칸으로 비행(출발 통과 시 +150 Dubi), 10번 항구는 1턴 휴식 후 20 Dubi로 원하는 칸으로 출항합니다. 더블로 쉼터 탈출 시 추가 굴림은 없으며, 굴리기 전 50 Dubi를 내고 나올 수도 있습니다. 관광지는 발전할 수 없고 보유 1~4곳에 따라 25/50/100/200입니다.',
     log: {
       doubles: '더블! 도착 칸 처리 후 다시 굴립니다.',
       'three-doubles': '3연속 더블! Dubu 쉼터로 바로 이동합니다.',
@@ -344,7 +371,7 @@ export const specialCopy = {
       'La visita normal es gratis. Si te enviaron aquí, sal con dobles o pagando 50 Dubi.',
     airport: 'Aeropuerto',
     airportHint:
-      'Paga 50 Dubi para volar a cualquier casilla. ¡Cruzar Salida da 200 Dubi!',
+      'Paga 50 Dubi para volar a cualquier casilla. ¡Cruzar Salida da 150 Dubi!',
     harbor: 'Puerto',
     harborHint:
       'Descansa 1 turno. En el siguiente turno, paga 20 Dubi para zarpar a cualquier casilla.',
@@ -353,7 +380,7 @@ export const specialCopy = {
     sailBtn: '🚢 Zarpar en barco (20 Dubi)',
     skipSail: 'Lanzar dados normalmente',
     chooseDest: 'Elige tu destino',
-    crossingBonus: '¡Cruza Salida: +200 Dubi de bono!',
+    crossingBonus: '¡Cruza Salida: bonus!',
     rolling: 'Lanzando…',
     saving: 'Confirmando tu acción…',
     rollAgain: '¡Dobles! Lanzar otra vez',
